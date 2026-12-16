@@ -297,7 +297,49 @@ function mainPart(html) {
 		const end = lower.lastIndexOf('</main>');
 		return html.slice(main, end > main ? end + 7 : html.length);
 	}
-	const marked = lower.search(/<[a-z]+[^>]*(role="main"|id="main-?content")[^>]*>/);
+	let marked = -1;
+	let tagStart = -1;
+	let tagParts = [];
+	let quote = '';
+	for (let position = 0; position < lower.length; position++) {
+		const character = lower[position];
+		if (tagStart < 0) {
+			if (character === '<') {
+				tagStart = position;
+				tagParts = [];
+			}
+			continue;
+		}
+		if (quote) {
+			if (character === quote) quote = '';
+			tagParts.push(character);
+			continue;
+		}
+		if (character === '"' || character === "'") {
+			quote = character;
+			tagParts.push(character);
+			continue;
+		}
+		if (character !== '>') {
+			tagParts.push(character);
+			continue;
+		}
+		const tag = tagParts.join('');
+		const name = tag[0];
+		const isTag = name >= 'a' && name <= 'z';
+		const hasAttribute = (attribute, value) => {
+			const at = tag.indexOf(`${attribute}="${value}"`);
+			if (at < 1) return false;
+			const before = tag[at - 1];
+			return before === ' ' || before === '\t' || before === '\n' || before === '\r';
+		};
+		if (isTag && (hasAttribute('role', 'main') || hasAttribute('id', 'main-content') || hasAttribute('id', 'maincontent'))) {
+			marked = tagStart;
+			break;
+		}
+		tagStart = -1;
+		tagParts = [];
+	}
 	if (marked < 0) return html;
 	const footer = lower.indexOf('<footer', marked);
 	return html.slice(marked, footer > marked ? footer : html.length);
@@ -394,7 +436,10 @@ function markdown(md) {
 		if (t.endsWith('|') && !t.endsWith('\\|')) t = t.slice(0, -1);
 		return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 	};
-	const rule = (line) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line);
+	const rule = (line) => {
+		const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+		return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()));
+	};
 	const lines = String(md).replace(/\r\n?/g, '\n').split('\n');
 	const out = [];
 	for (let i = 0; i < lines.length; ) {
@@ -403,9 +448,24 @@ function markdown(md) {
 			i++;
 			continue;
 		}
-		const heading = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
-		if (heading) {
-			out.push(`<h${Math.min(heading[1].length + 2, 5)}>${inline(heading[2])}</h${Math.min(heading[1].length + 2, 5)}>`);
+		let marker = 0;
+		while (marker < line.length && marker < 3 && line[marker] === ' ') marker++;
+		const markerStart = marker;
+		while (marker < line.length && marker - markerStart < 6 && line[marker] === '#') marker++;
+		const markerCount = marker - markerStart;
+		const followsMarker = line[marker] === ' ' || line[marker] === '\t';
+		if (markerCount > 0 && followsMarker) {
+			let contentStart = marker;
+			while (line[contentStart] === ' ' || line[contentStart] === '\t') contentStart++;
+			let contentEnd = line.length;
+			while (contentEnd > contentStart && (line[contentEnd - 1] === ' ' || line[contentEnd - 1] === '\t')) contentEnd--;
+			while (contentEnd > contentStart && line[contentEnd - 1] === '#') contentEnd--;
+			while (contentEnd > contentStart && (line[contentEnd - 1] === ' ' || line[contentEnd - 1] === '\t')) contentEnd--;
+			const content = line.slice(contentStart, contentEnd);
+			if (content) {
+				const level = Math.min(markerCount + 2, 5);
+				out.push(`<h${level}>${inline(content)}</h${level}>`);
+			}
 			i++;
 			continue;
 		}
@@ -488,11 +548,22 @@ function renderText(text, marks, mode) {
 			if (m.id) last.anchors.push(m);
 		} else groups.push({ start: m.start, end: m.end, id: m.id, anchors: [] });
 	}
-	// Breaks: each run of whitespace with a line break in it.
+	// Breaks: each run of horizontal whitespace and line breaks.
 	const breaks = [];
-	for (const b of text.matchAll(/\s*\n\s*/g)) {
-		const newlines = b[0].split('\n').length - 1;
-		breaks.push({ start: b.index, end: b.index + b[0].length, kind: mode === 'lines' ? 'line' : newlines >= 2 ? 'para' : 'join' });
+	for (let index = 0; index < text.length; ) {
+		const start = index;
+		while (index < text.length && (text[index] === '\t' || text[index] === ' ' || text[index] === '\r')) index++;
+		if (text[index] !== '\n') {
+			if (index === start) index++;
+			continue;
+		}
+		let newlines = 0;
+		while (text[index] === '\n') {
+			newlines++;
+			index++;
+			while (index < text.length && (text[index] === '\t' || text[index] === ' ' || text[index] === '\r')) index++;
+		}
+		breaks.push({ start, end: index, kind: mode === 'lines' ? 'line' : newlines >= 2 ? 'para' : 'join' });
 	}
 	// A mark's ends are on text, never inside a break.
 	for (const g of groups)
