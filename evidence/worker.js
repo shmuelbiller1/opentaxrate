@@ -298,26 +298,47 @@ function mainPart(html) {
 		return html.slice(main, end > main ? end + 7 : html.length);
 	}
 	let marked = -1;
-	for (let index = 0; index < lower.length; index++) {
-		if (lower[index] !== '<') continue;
-		const end = lower.indexOf('>', index + 1);
-		if (end < 0) break;
-		const tag = lower.slice(index, end + 1);
-		const name = tag[1];
+	let tagStart = -1;
+	let tagParts = [];
+	let quote = '';
+	for (let position = 0; position < lower.length; position++) {
+		const character = lower[position];
+		if (tagStart < 0) {
+			if (character === '<') {
+				tagStart = position;
+				tagParts = [];
+			}
+			continue;
+		}
+		if (quote) {
+			if (character === quote) quote = '';
+			tagParts.push(character);
+			continue;
+		}
+		if (character === '"' || character === "'") {
+			quote = character;
+			tagParts.push(character);
+			continue;
+		}
+		if (character !== '>') {
+			tagParts.push(character);
+			continue;
+		}
+		const tag = tagParts.join('');
+		const name = tag[0];
 		const isTag = name >= 'a' && name <= 'z';
-		const hasAttribute = (name, value) => {
-			const at = tag.indexOf(`${name}="${value}"`);
+		const hasAttribute = (attribute, value) => {
+			const at = tag.indexOf(`${attribute}="${value}"`);
 			if (at < 1) return false;
 			const before = tag[at - 1];
 			return before === ' ' || before === '\t' || before === '\n' || before === '\r';
 		};
-		const hasMainRole = hasAttribute('role', 'main');
-		const hasMainContentId = hasAttribute('id', 'main-content') || hasAttribute('id', 'maincontent');
-		if (isTag && (hasMainRole || hasMainContentId)) {
-			marked = index;
+		if (isTag && (hasAttribute('role', 'main') || hasAttribute('id', 'main-content') || hasAttribute('id', 'maincontent'))) {
+			marked = tagStart;
 			break;
 		}
-		index = end;
+		tagStart = -1;
+		tagParts = [];
 	}
 	if (marked < 0) return html;
 	const footer = lower.indexOf('<footer', marked);

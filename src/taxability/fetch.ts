@@ -612,7 +612,7 @@ export function verifyChangedRules(ref: string, dir = RULES_DIR): { changed: str
   const before = new Map<string, string>();
   // A ref that can't be read is an error, not "every rule is new": that
   // would pass with no removal reported.
-  const git = (...args: string[]) => execFileSync("git", args, { env: { PATH: SAFE_PATH }, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const git = (...args: string[]) => execFileSync("/usr/bin/git", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
   try {
     git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
   } catch {
