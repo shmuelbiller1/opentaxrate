@@ -298,11 +298,26 @@ function mainPart(html) {
 		return html.slice(main, end > main ? end + 7 : html.length);
 	}
 	let marked = -1;
-	for (const tag of lower.matchAll(/<[^>]*>/g)) {
-		if (/^<[a-z]/.test(tag[0]) && /(?:\srole="main"|\sid="main-?content")/.test(tag[0])) {
-			marked = tag.index;
+	for (let index = 0; index < lower.length; index++) {
+		if (lower[index] !== '<') continue;
+		const end = lower.indexOf('>', index + 1);
+		if (end < 0) break;
+		const tag = lower.slice(index, end + 1);
+		const name = tag[1];
+		const isTag = name >= 'a' && name <= 'z';
+		const hasAttribute = (name, value) => {
+			const at = tag.indexOf(`${name}="${value}"`);
+			if (at < 1) return false;
+			const before = tag[at - 1];
+			return before === ' ' || before === '\t' || before === '\n' || before === '\r';
+		};
+		const hasMainRole = hasAttribute('role', 'main');
+		const hasMainContentId = hasAttribute('id', 'main-content') || hasAttribute('id', 'maincontent');
+		if (isTag && (hasMainRole || hasMainContentId)) {
+			marked = index;
 			break;
 		}
+		index = end;
 	}
 	if (marked < 0) return html;
 	const footer = lower.indexOf('<footer', marked);
@@ -412,10 +427,24 @@ function markdown(md) {
 			i++;
 			continue;
 		}
-		const heading = /^( {0,3})(#{1,6})\s+(.+)$/.exec(line);
-		if (heading) {
-			const content = heading[3].replace(/[\t ]+#+[\t ]*$/, '').trimEnd();
-			out.push(`<h${Math.min(heading[2].length + 2, 5)}>${inline(content)}</h${Math.min(heading[2].length + 2, 5)}>`);
+		let marker = 0;
+		while (marker < line.length && marker < 3 && line[marker] === ' ') marker++;
+		const markerStart = marker;
+		while (marker < line.length && marker - markerStart < 6 && line[marker] === '#') marker++;
+		const markerCount = marker - markerStart;
+		const followsMarker = line[marker] === ' ' || line[marker] === '\t';
+		if (markerCount > 0 && followsMarker) {
+			let contentStart = marker;
+			while (line[contentStart] === ' ' || line[contentStart] === '\t') contentStart++;
+			let contentEnd = line.length;
+			while (contentEnd > contentStart && (line[contentEnd - 1] === ' ' || line[contentEnd - 1] === '\t')) contentEnd--;
+			while (contentEnd > contentStart && line[contentEnd - 1] === '#') contentEnd--;
+			while (contentEnd > contentStart && (line[contentEnd - 1] === ' ' || line[contentEnd - 1] === '\t')) contentEnd--;
+			const content = line.slice(contentStart, contentEnd);
+			if (content) {
+				const level = Math.min(markerCount + 2, 5);
+				out.push(`<h${level}>${inline(content)}</h${level}>`);
+			}
 			i++;
 			continue;
 		}
@@ -498,11 +527,22 @@ function renderText(text, marks, mode) {
 			if (m.id) last.anchors.push(m);
 		} else groups.push({ start: m.start, end: m.end, id: m.id, anchors: [] });
 	}
-	// Breaks: each run of whitespace with a line break in it.
+	// Breaks: each run of horizontal whitespace and line breaks.
 	const breaks = [];
-	for (const b of text.matchAll(/[\t \r]*(?:\n[\t \r]*)+/g)) {
-		const newlines = b[0].split('\n').length - 1;
-		breaks.push({ start: b.index, end: b.index + b[0].length, kind: mode === 'lines' ? 'line' : newlines >= 2 ? 'para' : 'join' });
+	for (let index = 0; index < text.length; ) {
+		const start = index;
+		while (index < text.length && (text[index] === '\t' || text[index] === ' ' || text[index] === '\r')) index++;
+		if (text[index] !== '\n') {
+			if (index === start) index++;
+			continue;
+		}
+		let newlines = 0;
+		while (text[index] === '\n') {
+			newlines++;
+			index++;
+			while (index < text.length && (text[index] === '\t' || text[index] === ' ' || text[index] === '\r')) index++;
+		}
+		breaks.push({ start, end: index, kind: mode === 'lines' ? 'line' : newlines >= 2 ? 'para' : 'join' });
 	}
 	// A mark's ends are on text, never inside a break.
 	for (const g of groups)
